@@ -330,6 +330,9 @@ impl KeyScheduleHandshake {
                 common.side,
                 common.quic.version,
             ));
+            before_finished
+                .ks
+                .install_quic_eku(common);
         }
 
         KeyScheduleTrafficWithClientFinishedPending {
@@ -464,6 +467,7 @@ impl KeyScheduleClientBeforeFinished {
                 common.side,
                 common.quic.version,
             ));
+            next.ks.install_quic_eku(common);
         }
 
         next.into_traffic(hs_hash)
@@ -729,6 +733,24 @@ impl KeySchedule {
             .hash_for_empty_input()
             .unwrap_or_else(|| hp.start().finish());
         self.derive(kind, empty_hash.as_ref())
+    }
+
+    /// If this is a QUIC connection that negotiated the extended key update extension,
+    /// initialise the extended key update state from the current main secret.
+    ///
+    /// `self.current` must be the main secret expander (i.e. after `input_empty()`), so that
+    /// `Derive-Secret(main_secret, "derived", "")` is the salt for the first update
+    /// (draft-ietf-tls-extended-key-update Section 7).
+    fn install_quic_eku(&self, common: &mut CommonState) {
+        if common.is_quic() && common.extended_key_update_negotiated {
+            let salt = self.derive_for_empty_hash(SecretKind::DerivedSecret);
+            common.quic.eku = Some(crate::eku::QuicEku::new(
+                self.suite,
+                common.quic.version,
+                common.side,
+                salt,
+            ));
+        }
     }
 }
 

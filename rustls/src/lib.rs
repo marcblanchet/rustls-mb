@@ -454,6 +454,8 @@ mod check;
 #[cfg(feature = "logging")]
 mod bs_debug;
 mod builder;
+/// TLS/QUIC Extended Key Update (draft-ietf-tls/quic-extended-key-update)
+mod eku;
 mod enums;
 mod key_log;
 #[cfg(feature = "std")]

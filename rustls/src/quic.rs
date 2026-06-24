@@ -23,7 +23,7 @@ mod connection {
 
     use pki_types::ServerName;
 
-    use super::{DirectionalKeys, KeyChange, Version};
+    use super::{DirectionalKeys, KeyChange, PacketKeySet, Version};
     use crate::client::{ClientConfig, ClientConnectionData};
     use crate::common_state::{CommonState, DEFAULT_BUFFER_LIMIT, Protocol};
     use crate::conn::{ConnectionCore, SideData};
@@ -94,6 +94,36 @@ mod connection {
             match self {
                 Self::Client(conn) => conn.alert(),
                 Self::Server(conn) => conn.alert(),
+            }
+        }
+
+        /// Whether the `extended_key_update` extension was negotiated with the peer.
+        ///
+        /// See [`ConnectionCommon::extended_key_update_negotiated()`].
+        pub fn extended_key_update_negotiated(&self) -> bool {
+            match self {
+                Self::Client(conn) => conn.extended_key_update_negotiated(),
+                Self::Server(conn) => conn.extended_key_update_negotiated(),
+            }
+        }
+
+        /// Begin an extended key update as the initiator.
+        ///
+        /// See [`ConnectionCommon::initiate_extended_key_update()`].
+        pub fn initiate_extended_key_update(&mut self) -> Result<bool, Error> {
+            match self {
+                Self::Client(conn) => conn.initiate_extended_key_update(),
+                Self::Server(conn) => conn.initiate_extended_key_update(),
+            }
+        }
+
+        /// Poll for the result of a completed extended key update.
+        ///
+        /// See [`ConnectionCommon::next_extended_key_update_keys()`].
+        pub fn next_extended_key_update_keys(&mut self) -> Option<(PacketKeySet, bool)> {
+            match self {
+                Self::Client(conn) => conn.next_extended_key_update_keys(),
+                Self::Server(conn) => conn.next_extended_key_update_keys(),
             }
         }
 
@@ -440,6 +470,43 @@ mod connection {
         pub fn alert(&self) -> Option<AlertDescription> {
             self.core.common_state.quic.alert
         }
+
+        /// Whether the `extended_key_update` extension (draft-ietf-tls-extended-key-update)
+        /// was negotiated with the peer during the handshake.
+        ///
+        /// While this is `true`, RFC 9001 key updates MUST NOT be used; key updates are
+        /// performed via [`initiate_extended_key_update()`](Self::initiate_extended_key_update)
+        /// and [`next_extended_key_update_keys()`](Self::next_extended_key_update_keys).
+        pub fn extended_key_update_negotiated(&self) -> bool {
+            self.core
+                .common_state
+                .extended_key_update_negotiated
+        }
+
+        /// Begin an extended key update as the initiator.
+        ///
+        /// Queues an `ExtendedKeyUpdate(key_update_request)` message, to be emitted by the next
+        /// call to [`write_hs()`](Self::write_hs). Returns `Ok(true)` if a request was queued,
+        /// or `Ok(false)` if the extension was not negotiated or an update is already in progress.
+        pub fn initiate_extended_key_update(&mut self) -> Result<bool, Error> {
+            crate::eku::initiate(&mut self.core.common_state)
+        }
+
+        /// Poll for the result of a completed extended key update.
+        ///
+        /// Returns the freshly derived 1-RTT packet keys, together with whether this endpoint
+        /// initiated the exchange, once an `ExtendedKeyUpdate` request/response exchange has
+        /// completed (after feeding the relevant CRYPTO data through `read_hs`/`write_hs`).
+        pub fn next_extended_key_update_keys(&mut self) -> Option<(PacketKeySet, bool)> {
+            let (secrets, initiated_locally) = self
+                .core
+                .common_state
+                .quic
+                .eku
+                .as_mut()?
+                .take_completed()?;
+            Some((PacketKeySet::new(&secrets), initiated_locally))
+        }
     }
 
     impl<Data> Deref for ConnectionCommon<Data> {
@@ -483,6 +550,9 @@ pub(crate) struct Quic {
     #[cfg(feature = "std")]
     pub(crate) returned_traffic_keys: bool,
     pub(crate) version: Version,
+    /// Extended key update state, present once a QUIC handshake that negotiated
+    /// `extended_key_update` reaches the traffic stage.
+    pub(crate) eku: Option<crate::eku::QuicEku>,
 }
 
 #[cfg(feature = "std")]

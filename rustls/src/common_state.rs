@@ -61,6 +61,9 @@ pub struct CommonState {
     pub(crate) refresh_traffic_keys_pending: bool,
     pub(crate) fips: bool,
     pub(crate) tls13_tickets_received: u32,
+    /// Whether the `extended_key_update` TLS flag (draft-ietf-tls-extended-key-update) was
+    /// negotiated with the peer.
+    pub(crate) extended_key_update_negotiated: bool,
 }
 
 impl CommonState {
@@ -94,6 +97,7 @@ impl CommonState {
             refresh_traffic_keys_pending: false,
             fips: false,
             tls13_tickets_received: 0,
+            extended_key_update_negotiated: false,
         }
     }
 

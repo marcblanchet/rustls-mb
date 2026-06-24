@@ -226,6 +226,15 @@ pub struct ClientConfig {
     /// The default is false.
     pub enable_early_data: bool,
 
+    /// Whether to offer the `extended_key_update` TLS flag
+    /// (draft-ietf-tls-extended-key-update) on QUIC connections.
+    ///
+    /// This enables post-handshake key updates with forward secrecy, as used by the QUIC
+    /// extended key update extension. It has no effect on non-QUIC connections.
+    ///
+    /// The default is false.
+    pub extended_key_update: bool,
+
     /// If set to `true`, requires the server to support the extended
     /// master secret extraction method defined in [RFC 7627].
     ///

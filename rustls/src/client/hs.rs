@@ -32,7 +32,7 @@ use crate::msgs::handshake::{
     CertificateStatusRequest, ClientExtensions, ClientExtensionsInput, ClientHelloPayload,
     ClientSessionTicket, EncryptedClientHello, HandshakeMessagePayload, HandshakePayload,
     HelloRetryRequest, KeyShareEntry, ProtocolName, PskKeyExchangeModes, Random, ServerNamePayload,
-    SessionId, SupportedEcPointFormats, SupportedProtocolVersions, TransportParameters,
+    SessionId, SupportedEcPointFormats, SupportedProtocolVersions, TlsFlags, TransportParameters,
 };
 use crate::msgs::message::{Message, MessagePayload};
 use crate::msgs::persist;
@@ -236,6 +236,12 @@ fn emit_client_hello_for_retry(
         Some(TransportParameters::QuicDraft(v)) => exts.transport_parameters_draft = Some(v),
         None => {}
     };
+
+    // Offer the `extended_key_update` TLS flag on QUIC connections when enabled
+    // (draft-ietf-tls-extended-key-update).
+    if config.extended_key_update && cx.common.is_quic() {
+        exts.tls_flags = Some(TlsFlags::for_extended_key_update());
+    }
 
     if supported_versions.tls13 {
         if let Some(cas_extension) = config.verifier.root_hint_subjects() {

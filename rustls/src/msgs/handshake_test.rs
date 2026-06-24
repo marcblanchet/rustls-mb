@@ -20,7 +20,7 @@ use super::handshake::{
     ServerDhParams, ServerEcdhParams, ServerEncryptedClientHello, ServerExtensions,
     ServerHelloPayload, ServerKeyExchange, ServerKeyExchangeParams, ServerKeyExchangePayload,
     ServerNamePayload, SessionId, SingleProtocolName, SupportedEcPointFormats,
-    SupportedProtocolVersions,
+    SupportedProtocolVersions, TlsFlags,
 };
 use crate::enums::{
     CertificateCompressionAlgorithm, CertificateType, CipherSuite, HandshakeType, ProtocolVersion,
@@ -825,6 +825,7 @@ fn sample_server_hello_payload() -> ServerHelloPayload {
         extensions: Box::new(ServerExtensions {
             ec_point_formats: Some(SupportedEcPointFormats::default()),
             server_name_ack: Some(()),
+            tls_flags: Some(TlsFlags::for_extended_key_update()),
             session_ticket_ack: Some(()),
             renegotiation_info: Some(PayloadU8::new(vec![0])),
             selected_protocol: Some(SingleProtocolName::new(ProtocolName::from(vec![0]))),

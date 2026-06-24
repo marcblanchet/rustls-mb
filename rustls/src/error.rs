@@ -264,6 +264,8 @@ pub enum PeerMisbehaved {
     InvalidKeyShare,
     KeyEpochWithPendingFragment,
     KeyUpdateReceivedInQuicConnection,
+    UnexpectedExtendedKeyUpdate,
+    ExtendedKeyUpdateGroupMismatch,
     MessageInterleavedWithHandshakeMessage,
     MissingBinderInPskExtension,
     MissingKeyShare,

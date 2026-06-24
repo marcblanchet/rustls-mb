@@ -551,6 +551,17 @@ impl State<ClientConnectionData> for ExpectEncryptedExtensions {
                         .missing_extension(PeerMisbehaved::MissingQuicTransportParameters));
                 }
             }
+
+            // The server acknowledges the `extended_key_update` flag in EncryptedExtensions
+            // iff it agrees to use it (draft-ietf-tls-extended-key-update Section 3).
+            if self.config.extended_key_update
+                && exts
+                    .tls_flags
+                    .as_ref()
+                    .is_some_and(|flags| flags.extended_key_update())
+            {
+                cx.common.extended_key_update_negotiated = true;
+            }
         }
 
         match self.resuming_session {
@@ -1655,13 +1666,28 @@ impl State<ClientConnectionData> for ExpectQuicTraffic {
     where
         Self: 'm,
     {
-        let nst = require_handshake_msg!(
-            m,
-            HandshakeType::NewSessionTicket,
-            HandshakePayload::NewSessionTicketTls13
-        )?;
-        self.0
-            .handle_new_ticket_tls13(cx, nst)?;
+        match m.payload {
+            MessagePayload::Handshake {
+                parsed: HandshakeMessagePayload(HandshakePayload::NewSessionTicketTls13(nst)),
+                ..
+            } => self
+                .0
+                .handle_new_ticket_tls13(cx, &nst)?,
+            MessagePayload::Handshake {
+                parsed: HandshakeMessagePayload(HandshakePayload::ExtendedKeyUpdate(eku)),
+                ..
+            } => crate::eku::handle_message(cx.common, eku)?,
+            payload => {
+                return Err(inappropriate_handshake_message(
+                    &payload,
+                    &[ContentType::Handshake],
+                    &[
+                        HandshakeType::NewSessionTicket,
+                        HandshakeType::ExtendedKeyUpdate,
+                    ],
+                ));
+            }
+        }
         Ok(self)
     }
 
