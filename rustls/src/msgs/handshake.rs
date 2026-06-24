@@ -488,6 +488,90 @@ impl Codec<'_> for KeyShareEntry {
     }
 }
 
+// --- TLS flags extension (draft-ietf-tls-tlsflags) ---
+
+/// The `tls_flags` extension body: `opaque flags<1..255>`.
+///
+/// Each flag is a bit in the bitstring; within an octet, the first flag is the least
+/// significant bit. This implementation only models the flags rustls cares about.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct TlsFlags(PayloadU8<NonEmpty>);
+
+impl TlsFlags {
+    /// `extended_key_update` flag value (draft-ietf-tls-extended-key-update; IANA TBD1).
+    ///
+    /// Provisional bit position 0.
+    const EXTENDED_KEY_UPDATE_FLAG: usize = 0;
+
+    /// Build a `tls_flags` extension advertising only the `extended_key_update` flag.
+    pub(crate) fn for_extended_key_update() -> Self {
+        let bit = Self::EXTENDED_KEY_UPDATE_FLAG;
+        let mut bytes = vec![0u8; bit / 8 + 1];
+        bytes[bit / 8] |= 1 << (bit % 8);
+        Self(PayloadU8::new(bytes))
+    }
+
+    /// Whether the `extended_key_update` flag is set.
+    pub(crate) fn extended_key_update(&self) -> bool {
+        let bit = Self::EXTENDED_KEY_UPDATE_FLAG;
+        self.0
+            .0
+            .get(bit / 8)
+            .is_some_and(|byte| byte & (1 << (bit % 8)) != 0)
+    }
+}
+
+impl Codec<'_> for TlsFlags {
+    fn encode(&self, bytes: &mut Vec<u8>) {
+        self.0.encode(bytes);
+    }
+
+    fn read(r: &mut Reader<'_>) -> Result<Self, InvalidMessage> {
+        Ok(Self(PayloadU8::read(r)?))
+    }
+}
+
+// --- Extended key update (draft-ietf-tls-extended-key-update) ---
+
+/// The `ExtendedKeyUpdate` post-handshake handshake message.
+///
+/// `new_key_update` is rejected by QUIC peers (the QUIC Key Phase bit drives the switch
+/// instead), so only the request/response subtypes carry a `KeyShareEntry`.
+#[derive(Clone, Debug)]
+pub(crate) enum ExtendedKeyUpdatePayload {
+    /// `key_update_request(0)`
+    Request(KeyShareEntry),
+    /// `key_update_response(1)`
+    Response(KeyShareEntry),
+    /// `new_key_update(2)`
+    NewKeyUpdate,
+}
+
+impl Codec<'_> for ExtendedKeyUpdatePayload {
+    fn encode(&self, bytes: &mut Vec<u8>) {
+        match self {
+            Self::Request(ks) => {
+                0u8.encode(bytes);
+                ks.encode(bytes);
+            }
+            Self::Response(ks) => {
+                1u8.encode(bytes);
+                ks.encode(bytes);
+            }
+            Self::NewKeyUpdate => 2u8.encode(bytes),
+        }
+    }
+
+    fn read(r: &mut Reader<'_>) -> Result<Self, InvalidMessage> {
+        Ok(match u8::read(r)? {
+            0 => Self::Request(KeyShareEntry::read(r)?),
+            1 => Self::Response(KeyShareEntry::read(r)?),
+            2 => Self::NewKeyUpdate,
+            _ => return Err(InvalidMessage::InvalidKeyUpdate),
+        })
+    }
+}
+
 // --- TLS 1.3 PresharedKey offers ---
 #[derive(Clone, Debug)]
 pub(crate) struct PresharedKeyIdentity {
@@ -840,6 +924,10 @@ extension_struct! {
         ExtensionType::ServerName =>
             pub(crate) server_name: Option<ServerNamePayload<'a>>,
 
+        /// TLS flags (draft-ietf-tls-tlsflags), e.g. `extended_key_update`
+        ExtensionType::TlsFlags =>
+            pub(crate) tls_flags: Option<TlsFlags>,
+
         /// Certificate status is requested (RFC6066)
         ExtensionType::StatusRequest =>
             pub(crate) certificate_status_request: Option<CertificateStatusRequest>,
@@ -940,6 +1028,7 @@ impl ClientExtensions<'_> {
     pub(crate) fn into_owned(self) -> ClientExtensions<'static> {
         let Self {
             server_name,
+            tls_flags,
             certificate_status_request,
             named_groups,
             ec_point_formats,
@@ -967,6 +1056,7 @@ impl ClientExtensions<'_> {
         } = self;
         ClientExtensions {
             server_name: server_name.map(|x| x.into_owned()),
+            tls_flags,
             certificate_status_request,
             named_groups,
             ec_point_formats,
@@ -1141,6 +1231,10 @@ extension_struct! {
         ExtensionType::ServerName =>
             pub(crate) server_name_ack: Option<()>,
 
+        /// TLS flags (draft-ietf-tls-tlsflags) acknowledged by the server, e.g. `extended_key_update`
+        ExtensionType::TlsFlags =>
+            pub(crate) tls_flags: Option<TlsFlags>,
+
         /// Session ticket acknowledgement (RFC5077)
         ExtensionType::SessionTicket =>
             pub(crate) session_ticket_ack: Option<()>,
@@ -1205,6 +1299,7 @@ impl ServerExtensions<'_> {
         let Self {
             ec_point_formats,
             server_name_ack,
+            tls_flags,
             session_ticket_ack,
             renegotiation_info,
             selected_protocol,
@@ -1224,6 +1319,7 @@ impl ServerExtensions<'_> {
         ServerExtensions {
             ec_point_formats,
             server_name_ack,
+            tls_flags,
             session_ticket_ack,
             renegotiation_info,
             selected_protocol,
@@ -2530,6 +2626,7 @@ pub(crate) enum HandshakePayload<'a> {
     NewSessionTicketTls13(NewSessionTicketPayloadTls13),
     EncryptedExtensions(Box<ServerExtensions<'a>>),
     KeyUpdate(KeyUpdateRequest),
+    ExtendedKeyUpdate(ExtendedKeyUpdatePayload),
     Finished(Payload<'a>),
     CertificateStatus(CertificateStatus<'a>),
     MessageHash(Payload<'a>),
@@ -2556,6 +2653,7 @@ impl HandshakePayload<'_> {
             NewSessionTicketTls13(x) => x.encode(bytes),
             EncryptedExtensions(x) => x.encode(bytes),
             KeyUpdate(x) => x.encode(bytes),
+            ExtendedKeyUpdate(x) => x.encode(bytes),
             Finished(x) => x.encode(bytes),
             CertificateStatus(x) => x.encode(bytes),
             MessageHash(x) => x.encode(bytes),
@@ -2581,6 +2679,7 @@ impl HandshakePayload<'_> {
             NewSessionTicket(_) | NewSessionTicketTls13(_) => HandshakeType::NewSessionTicket,
             EncryptedExtensions(_) => HandshakeType::EncryptedExtensions,
             KeyUpdate(_) => HandshakeType::KeyUpdate,
+            ExtendedKeyUpdate(_) => HandshakeType::ExtendedKeyUpdate,
             Finished(_) => HandshakeType::Finished,
             CertificateStatus(_) => HandshakeType::CertificateStatus,
             MessageHash(_) => HandshakeType::MessageHash,
@@ -2618,6 +2717,7 @@ impl HandshakePayload<'_> {
             NewSessionTicketTls13(x) => NewSessionTicketTls13(x),
             EncryptedExtensions(x) => EncryptedExtensions(Box::new(x.into_owned())),
             KeyUpdate(x) => KeyUpdate(x),
+            ExtendedKeyUpdate(x) => ExtendedKeyUpdate(x),
             Finished(x) => Finished(x.into_owned()),
             CertificateStatus(x) => CertificateStatus(x.into_owned()),
             MessageHash(x) => MessageHash(x.into_owned()),
@@ -2713,6 +2813,9 @@ impl<'a> HandshakeMessagePayload<'a> {
             }
             HandshakeType::KeyUpdate => {
                 HandshakePayload::KeyUpdate(KeyUpdateRequest::read(&mut sub)?)
+            }
+            HandshakeType::ExtendedKeyUpdate => {
+                HandshakePayload::ExtendedKeyUpdate(ExtendedKeyUpdatePayload::read(&mut sub)?)
             }
             HandshakeType::EndOfEarlyData => {
                 sub.expect_empty("EndOfEarlyData")?;

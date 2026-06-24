@@ -352,6 +352,15 @@ pub struct ServerConfig {
     /// e.g. for kTLS setup.
     pub enable_secret_extraction: bool,
 
+    /// Whether to accept the `extended_key_update` TLS flag
+    /// (draft-ietf-tls-extended-key-update) offered by a QUIC client.
+    ///
+    /// This enables post-handshake key updates with forward secrecy, as used by the QUIC
+    /// extended key update extension. It has no effect on non-QUIC connections.
+    ///
+    /// The default is false.
+    pub extended_key_update: bool,
+
     /// Amount of early data to accept for sessions created by
     /// this config.  Specify 0 to disable early data.  The
     /// default is 0.

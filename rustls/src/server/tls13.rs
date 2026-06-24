@@ -48,7 +48,7 @@ mod client_hello {
     use crate::msgs::handshake::{
         CertificatePayloadTls13, CertificateRequestExtensions, CertificateRequestPayloadTls13,
         ClientHelloPayload, HelloRetryRequest, HelloRetryRequestExtensions, KeyShareEntry, Random,
-        ServerExtensions, ServerExtensionsInput, ServerHelloPayload, SessionId,
+        ServerExtensions, ServerExtensionsInput, ServerHelloPayload, SessionId, TlsFlags,
     };
     use crate::server::common::ActiveCertifiedKey;
     use crate::sign;
@@ -681,6 +681,20 @@ mod client_hello {
         let early_data = decide_if_early_data_allowed(cx, hello, resumedata, suite, config);
         if early_data == EarlyDataDecision::Accepted {
             ep.extensions.early_data_ack = Some(());
+        }
+
+        // Acknowledge the `extended_key_update` TLS flag iff the client offered it and we are
+        // configured to use it on this QUIC connection (draft-ietf-tls-extended-key-update §3).
+        if config.extended_key_update
+            && cx.common.is_quic()
+            && hello
+                .extensions
+                .tls_flags
+                .as_ref()
+                .is_some_and(|flags| flags.extended_key_update())
+        {
+            ep.extensions.tls_flags = Some(TlsFlags::for_extended_key_update());
+            cx.common.extended_key_update_negotiated = true;
         }
 
         let ee = HandshakeMessagePayload(HandshakePayload::EncryptedExtensions(ep.extensions));
@@ -1493,14 +1507,24 @@ struct ExpectQuicTraffic {
 impl State<ServerConnectionData> for ExpectQuicTraffic {
     fn handle<'m>(
         self: Box<Self>,
-        _cx: &mut ServerContext<'_>,
+        cx: &mut ServerContext<'_>,
         m: Message<'m>,
     ) -> hs::NextStateOrError<'m>
     where
         Self: 'm,
     {
-        // reject all messages
-        Err(inappropriate_message(&m.payload, &[]))
+        match m.payload {
+            // The only post-handshake message accepted in QUIC is the extended key update
+            // (RFC 9001 forbids TLS KeyUpdate and the server sends no NewSessionTicket here).
+            MessagePayload::Handshake {
+                parsed: HandshakeMessagePayload(HandshakePayload::ExtendedKeyUpdate(eku)),
+                ..
+            } => {
+                crate::eku::handle_message(cx.common, eku)?;
+                Ok(self)
+            }
+            _ => Err(inappropriate_message(&m.payload, &[])),
+        }
     }
 
     fn export_keying_material(

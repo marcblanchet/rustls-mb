@@ -72,6 +72,9 @@ enum_builder! {
         CertificateStatus => 0x16,
         KeyUpdate => 0x18,
         CompressedCertificate => 0x19,
+        // Provisional codepoint: draft-ietf-tls-extended-key-update requests an IANA
+        // assignment (TBD2). Used only between peers built from this branch.
+        ExtendedKeyUpdate => 0x1a,
         MessageHash => 0xfe,
     }
 }
