@@ -19,6 +19,7 @@
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
+use core::cmp::Ordering;
 
 use crate::Side;
 use crate::common_state::CommonState;
@@ -198,6 +199,46 @@ pub(crate) fn handle_message(
                     PeerMisbehaved::ExtendedKeyUpdateGroupMismatch,
                 ));
             }
+
+            // Clash handling (draft-ietf-tls-extended-key-update Section 5,
+            // draft-ietf-quic-extended-key-update Section 4): if we have our own
+            // `key_update_request` in flight, the request whose `key_exchange` value has the
+            // lower lexicographic order MUST be ignored, so that the two crossing requests do
+            // not advance the keys by two generations. Both peers compare the same pair of key
+            // shares and therefore agree on which request survives.
+            let clash = common
+                .quic
+                .eku
+                .as_ref()
+                .and_then(|eku| eku.pending.as_ref())
+                .map(|(our_kx, _)| {
+                    entry
+                        .payload
+                        .0
+                        .as_slice()
+                        .cmp(our_kx.pub_key())
+                });
+            match clash {
+                // Their request is lower: ignore it and keep ours pending.
+                Some(Ordering::Less) => return Ok(()),
+                // Equal shares are impossible for genuine ephemeral keys: protocol violation.
+                Some(Ordering::Equal) => {
+                    return Err(common.send_fatal_alert(
+                        AlertDescription::UnexpectedMessage,
+                        PeerMisbehaved::UnexpectedExtendedKeyUpdate,
+                    ));
+                }
+                // Our request is lower: drop ours and respond to theirs as the responder.
+                Some(Ordering::Greater) => {
+                    if let Some(eku) = common.quic.eku.as_mut() {
+                        eku.pending = None;
+                        eku.in_progress = false;
+                    }
+                }
+                // No request of our own in flight: ordinary responder.
+                None => {}
+            }
+
             let kx = kxg.start()?;
             let response_entry = KeyShareEntry::new(kxg.name(), kx.pub_key());
             let shared = kx.complete(&entry.payload.0)?;
